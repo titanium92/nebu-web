@@ -207,7 +207,8 @@
     try {
       const r = await fetch(cfg.endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        // texto plano: así el navegador no hace la consulta previa de permiso (CORS) y va directo
+        headers: { "Content-Type": "text/plain;charset=UTF-8" },
         body: JSON.stringify({ text }),
         signal: AbortSignal.timeout(90000)
       });
