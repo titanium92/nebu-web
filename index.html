@@ -261,6 +261,17 @@
   });
 
   $("voice").addEventListener("change", () => { cfg.voice = $("voice").value; saveCfg(); });
+  // Configuración rápida por QR: la dirección del cerebro llega en el #k=... (no viaja a ningún servidor)
+  {
+    const h = new URLSearchParams(location.hash.slice(1));
+    const k = (h.get("k") || "").replace(/[^a-f0-9]/gi, "");
+    if (k.length >= 16) {
+      cfg.endpoint = "https://juego.notworking.click/nebu/?k=" + k;
+      saveCfg();
+      history.replaceState(null, "", location.pathname);
+      setTimeout(() => setStatus("Cerebro conectado. Ya podés preguntarme lo que quieras."), 300);
+    }
+  }
   $("endpoint").value = cfg.endpoint || "";
   $("voiceOn").checked = cfg.voiceOn !== false;
   $("voiceOn").addEventListener("change", () => { cfg.voiceOn = $("voiceOn").checked; saveCfg(); });
