@@ -208,10 +208,11 @@
   }
   function oidoArmar() {
     oido = new SR();
-    oido.lang = "es-AR"; oido.continuous = true; oido.interimResults = false; oido.maxAlternatives = 3;
+    oido.lang = "es-AR"; oido.continuous = true; oido.interimResults = true; oido.maxAlternatives = 3;
+    oido.onstart = () => { if (!oidoEspera) setStatus("👂 Escuchando... decí «Nebu» y tu pedido"); };
     oido.onresult = e => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (!e.results[i].isFinal) continue;
+        if (!e.results[i].isFinal) { setStatus("👂 Oí: " + e.results[i][0].transcript); continue; }
         // alguna de las alternativas trae «Nebu»
         let m = null, raw = "";
         for (let a = 0; a < e.results[i].length && !m; a++) { raw = e.results[i][a].transcript; m = norm(raw).match(DESPIERTA); }
@@ -221,11 +222,14 @@
           else { oidoEspera = Date.now() + 8000; setStatus("¿Sí? Te escucho..."); say("¿Sí?"); }
         } else if (oidoEspera && Date.now() < oidoEspera) {
           oidoEspera = 0; handle(e.results[i][0].transcript.trim(), true);
+        } else {
+          setStatus("👂 Oí «" + e.results[i][0].transcript.trim() + "», pero no dijiste «Nebu»");
         }
       }
     };
     oido.onerror = e => {
       if (e.error === "not-allowed" || e.error === "service-not-allowed") { oidoApagar(); setStatus(ERRORS[e.error]); }
+      else if (e.error !== "no-speech" && e.error !== "aborted") setStatus("👂 Problema con el micrófono: " + (ERRORS[e.error] || e.error));
     };
     oido.onend = () => { if (oidoActivo && !hablando) setTimeout(oidoSeguir, 250); };
   }
