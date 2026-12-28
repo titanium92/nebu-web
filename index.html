@@ -24,6 +24,10 @@
   details input[type=url], details select { width: 100%; margin-top: 6px; }
   #log { background: var(--card); border-radius: 16px; padding: 14px 18px; min-height: 120px; font-size: 1.1rem; line-height: 1.5; }
   #log p { margin: 0 0 10px; }
+  .oido { display:flex; align-items:center; gap:12px; background:var(--card); border-radius:14px; padding:14px 16px; font-size:1.05rem; cursor:pointer; }
+  .oido input { width:26px; height:26px; accent-color: var(--accent); }
+  .oido.on { outline: 3px solid var(--accent); }
+  .oido small { display:block; color:var(--muted); font-size:.9rem; margin-top:2px; }
   #links a { display:inline-block; margin: 6px 10px 0 0; font-size: 1.05rem; color: var(--accent); }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
 </style>
@@ -34,6 +38,9 @@
   <p id="status" role="status" aria-live="polite">Mantené el botón, hablá y soltá.</p>
 
   <button id="talk" type="button" aria-label="Mantené para hablar con Nebu">Mantené para hablar</button>
+
+  <label class="oido" id="oidoBox"><input id="oidoOn" type="checkbox">
+    <span>Escuchar siempre<small>Decí «Nebu» y tu pedido. Dejá la pantalla prendida.</small></span></label>
 
   <form id="form">
     <label for="typed">O escribí acá</label>
@@ -121,6 +128,8 @@
     const u = new SpeechSynthesisUtterance(text);
     const v = bestVoice();
     if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = "es-AR"; }
+    u.onend = u.onerror = () => { hablando = false; oidoSeguir(); };
+    hablando = true; oidoPausar();
     speechSynthesis.speak(u);
   }
   if ("speechSynthesis" in window) {
@@ -176,17 +185,71 @@
   const startTalk = e => {
     if (!rec) return;
     e.preventDefault();
+    oidoPausar();
     gotFinal = false;
     talk.classList.add("listening");
     talk.textContent = "Soltá para enviar";
     try { rec.start(); }
     catch { talk.classList.remove("listening"); talk.textContent = "Mantené para hablar"; }
   };
-  const stopTalk = () => { if (rec) { try { rec.stop(); } catch {} } };
+  const stopTalk = () => { if (rec) { try { rec.stop(); } catch {} } setTimeout(oidoSeguir, 1500); };
   talk.addEventListener("pointerdown", startTalk);
   talk.addEventListener("pointerup", stopTalk);
   talk.addEventListener("pointerleave", stopTalk);
   talk.addEventListener("pointercancel", stopTalk);
+
+  // ----- Modo «Escuchar siempre»: espera la palabra «Nebu» -----
+  let hablando = false, oido = null, oidoActivo = false, oidoEspera = 0, wake = null;
+  const DESPIERTA = /\b(?:hola |ey |oye |che )?(nebu|nevu|nebo|nebú|neboo|nebul|nebus|ne bu)\b[,.]?\s*(.*)$/;
+  function oidoPausar() { if (oido) { try { oido.abort(); } catch {} } }
+  function oidoSeguir() {
+    if (!oidoActivo || hablando || !SR || $("talk").classList.contains("listening")) return;
+    try { oido.start(); } catch {}
+  }
+  function oidoArmar() {
+    oido = new SR();
+    oido.lang = "es-AR"; oido.continuous = true; oido.interimResults = false; oido.maxAlternatives = 3;
+    oido.onresult = e => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (!e.results[i].isFinal) continue;
+        // alguna de las alternativas trae «Nebu»
+        let m = null, raw = "";
+        for (let a = 0; a < e.results[i].length && !m; a++) { raw = e.results[i][a].transcript; m = norm(raw).match(DESPIERTA); }
+        if (m) {
+          const pedido = (m[2] || "").trim();
+          if (pedido.length > 1) { oidoEspera = 0; handle(pedido, true); }
+          else { oidoEspera = Date.now() + 8000; setStatus("¿Sí? Te escucho..."); say("¿Sí?"); }
+        } else if (oidoEspera && Date.now() < oidoEspera) {
+          oidoEspera = 0; handle(e.results[i][0].transcript.trim(), true);
+        }
+      }
+    };
+    oido.onerror = e => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") { oidoApagar(); setStatus(ERRORS[e.error]); }
+    };
+    oido.onend = () => { if (oidoActivo && !hablando) setTimeout(oidoSeguir, 250); };
+  }
+  async function oidoPrender() {
+    if (!SR) { setStatus("Este navegador no puede escuchar. Usá Chrome."); $("oidoOn").checked = false; return; }
+    if (!oido) oidoArmar();
+    oidoActivo = true; $("oidoBox").classList.add("on");
+    try { wake = await navigator.wakeLock.request("screen"); } catch {}
+    setStatus("Escuchando. Decí «Nebu» y tu pedido.");
+    oidoSeguir();
+  }
+  function oidoApagar() {
+    oidoActivo = false; oidoEspera = 0; $("oidoOn").checked = false; $("oidoBox").classList.remove("on");
+    oidoPausar(); try { wake && wake.release(); } catch {} wake = null;
+    setStatus("Mantené el botón, hablá y soltá.");
+  }
+  $("oidoOn").addEventListener("change", () => { cfg.oido = $("oidoOn").checked; saveCfg(); cfg.oido ? oidoPrender() : oidoApagar(); });
+  // al volver a la página, se retoma (Chrome lo corta si la pantalla se apaga)
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "visible" && oidoActivo) {
+      try { wake = await navigator.wakeLock.request("screen"); } catch {}
+      oidoSeguir();
+    }
+  });
 
   // ----- Funciones -----
   async function checkSites() {
@@ -277,6 +340,7 @@
   }
   $("endpoint").value = cfg.endpoint || "";
   $("voiceOn").checked = cfg.voiceOn !== false;
+  if (cfg.oido) { $("oidoOn").checked = true; oidoPrender(); }
   $("voiceOn").addEventListener("change", () => { cfg.voiceOn = $("voiceOn").checked; saveCfg(); });
   $("saveCfg").addEventListener("click", () => {
     cfg.endpoint = $("endpoint").value.trim();
