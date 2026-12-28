@@ -128,7 +128,9 @@
     const u = new SpeechSynthesisUtterance(text);
     const v = bestVoice();
     if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = "es-AR"; }
-    u.onend = u.onerror = () => { hablando = false; oidoSeguir(); };
+    // en Android el «terminé de hablar» llega antes de tiempo: se calcula cuánto dura y se suma margen
+    ultimoDicho = norm(text); hablaHasta = Date.now() + 900 + text.length * 75;
+    u.onend = u.onerror = () => { hablando = false; setTimeout(oidoSeguir, Math.max(1200, hablaHasta - Date.now())); };
     hablando = true; oidoPausar();
     speechSynthesis.speak(u);
   }
@@ -199,11 +201,20 @@
   talk.addEventListener("pointercancel", stopTalk);
 
   // ----- Modo «Escuchar siempre»: espera la palabra «Pipo» -----
-  let hablando = false, oido = null, oidoActivo = false, oidoEspera = 0, wake = null;
+  let hablando = false, oido = null, oidoActivo = false, oidoEspera = 0, wake = null, ultimoDicho = "", hablaHasta = 0;
+  // ¿lo que oí es el eco de lo que Pipo acaba de decir?
+  function esEco(t) {
+    if (!ultimoDicho || Date.now() > hablaHasta + 6000) return false;
+    const a = norm(t).split(/\s+/).filter(w => w.length > 2);
+    if (!a.length) return true;
+    const dicho = new Set(ultimoDicho.split(/\s+/));
+    return a.filter(w => dicho.has(w)).length / a.length >= 0.5;
+  }
   const DESPIERTA = /\b(?:hola |ey |oye |che )?(pipo|pippo|pipó|pipos|pibo|pi po)\b[,.]?\s*(.*)$/;
   function oidoPausar() { if (oido) { try { oido.abort(); } catch {} } }
   function oidoSeguir() {
     if (!oidoActivo || hablando || !SR || $("talk").classList.contains("listening")) return;
+    if (Date.now() < hablaHasta) { setTimeout(oidoSeguir, hablaHasta - Date.now() + 200); return; }
     try { oido.start(); } catch {}
   }
   function oidoArmar() {
@@ -213,6 +224,7 @@
     oido.onresult = e => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (!e.results[i].isFinal) { setStatus("👂 Oí: " + e.results[i][0].transcript); continue; }
+        if (Date.now() < hablaHasta || esEco(e.results[i][0].transcript)) continue;   // era su propia voz
         // alguna de las alternativas trae «Pipo»
         let m = null, raw = "";
         for (let a = 0; a < e.results[i].length && !m; a++) { raw = e.results[i][a].transcript; m = norm(raw).match(DESPIERTA); }
